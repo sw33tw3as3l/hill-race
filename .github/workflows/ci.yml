@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+env:
+  FLUTTER_VERSION: 3.50.1
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Get packages
+        run: |
+          (cd server && dart pub get)
+          flutter pub get
+      - name: Check format
+        run: dart format --output=none --set-exit-if-changed lib test server
+      - name: Analyze
+        run: flutter analyze
+      - name: Test the server
+        working-directory: server
+        run: dart test
+      - name: Test the app
+        run: flutter test
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Check that the tag and the app version are the same
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(grep '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')
+          test "v$version" = "$GITHUB_REF_NAME"
+      - name: Prepare the release key
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > android/release.jks
+            {
+              echo "storeFile=release.jks"
+              echo "storePassword=$PASSWORD"
+              echo "keyAlias=hill-race"
+              echo "keyPassword=$PASSWORD"
+            } > android/key.properties
+          fi
+      - name: Build APK
+        run: flutter build apk --release
+      - run: mv build/app/outputs/flutter-apk/app-release.apk hill-race.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hill-race-apk
+          path: hill-race.apk
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hill-race-apk
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          # Takes the part of the changelog that belongs to this version.
+          awk -v v="$version" '/^## /{on = index($0, "[" v "]")} on' CHANGELOG.md > notes.md
+          mv hill-race.apk "hill-race-$version.apk"
+          gh release create "$GITHUB_REF_NAME" "hill-race-$version.apk" \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md

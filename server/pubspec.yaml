@@ -1,0 +1,11 @@
+name: race_server
+description: Room server for Hill Race online matches.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.9.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0
