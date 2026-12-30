@@ -171,7 +171,10 @@ class RaceClient extends ChangeNotifier {
       socket.pingInterval = const Duration(seconds: 5);
       _socket = socket;
       socket.listen(
-        (message) => _onMessage(message as String),
+        (message) {
+          // A message can still arrive after this phone left the room.
+          if (socket == _socket) _onMessage(message as String);
+        },
         onDone: () => _onLost(socket),
         onError: (_) {},
       );
